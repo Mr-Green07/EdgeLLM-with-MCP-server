@@ -3,7 +3,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-RouteType = Literal["DIRECT_MCP_BYPASS", "DIRECT_RAG_AGENT", "FAST_SINGLE_TOOL", "MULTI_STEP_PLANNER"]
+RouteType = Literal["DIRECT_MCP_BYPASS", "DELEGATE_AGENT2_RAG", "DIRECT_RAG_AGENT", "FAST_SINGLE_TOOL", "MULTI_STEP_PLANNER"]
 
 @dataclass
 class IntentDecision:
@@ -117,6 +117,22 @@ class FastIntentClassifier:
         text = prompt.lower().strip()
 
 
+        # Document Q&A / Workspace search patterns
+        doc_qa_pattern = r"\b(document|documents|file|files|uploaded|summary|summarize|read|what does|content|notes|policy)\b"
+        
+        # Check if the query is asking about documents/files
+        if re.search(doc_qa_pattern, text) and not any(k in text for k in ["delete", "remove", "kill"]):
+            elapsed = round((time.perf_counter() - start) * 1000, 3)
+            return IntentDecision(
+                route="DELEGATE_AGENT2_RAG",
+                target_agent="agent2_rag",
+                matched_tools=["workspace_rag"],
+                extracted_args=None,
+                confidence=0.95,
+                latency_ms=elapsed,
+                reason="Document Q&A query detected -> Handled by RAG Agent."
+            ) # type: ignore
+
         # 0. Catch time/date queries so it doesn't accidentally lock the screen!
         if re.search(r"\b(time|date|clock|what.*time)\b", text):
             elapsed = round((time.perf_counter() - start) * 1000, 3)
@@ -201,3 +217,4 @@ class FastIntentClassifier:
             latency_ms=elapsed,
             reason="Ambiguous request -> Falling back to full LLM router."
         )
+        

@@ -77,6 +77,19 @@
       font-weight: 700; font-size: 13px; cursor: pointer; transition: opacity 0.2s;
     }
     button:hover { opacity: 0.88; }
+    .btn-mic.recording {
+      background: rgba(239, 68, 68, 0.35); color: #fecaca;
+      border: 1px solid #ef4444; animation: mic-pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes mic-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.08); }
+    }
+    .btn-speak.on {
+      background: rgba(16, 185, 129, 0.35); color: var(--green);
+      border: 1px solid rgba(16, 185, 129, 0.5);
+    }
+    .voice-hint { font-size: 10.5px; color: var(--text-dim); }
   </style>
 </head>
 <body>
@@ -101,16 +114,153 @@
     </div>
   </div>
 
-
+  <div class="chip" onclick="clearMemory()">🧹 Clear History</div>
   <div class="input-wrapper">
   <input type="file" id="file-input" style="display: none;" accept=".txt,.md,.json,.log,.csv" onchange="handleFileUpload(this.files[0])" />
   <button onclick="document.getElementById('file-input').click()" title="Upload Document" style="background: #1e293b; color: var(--cyan); border: 1px solid var(--border);">📎</button>
   <input type="text" id="user-input" placeholder="Type a command or drop a document..." onkeydown="if(event.key==='Enter') sendMessage()" />
+  <button class="btn-mic" id="mic-btn" onclick="toggleVoiceInput()" title="Voice input (offline Vosk STT)" style="background: #1e293b; color: var(--cyan); border: 1px solid var(--border);">&#127908;</button>
+  <button class="btn-speak" id="speak-btn" onclick="toggleAutoSpeak()" title="Speak responses aloud (offline Piper TTS)" style="background: #1e293b; color: var(--text-dim); border: 1px solid var(--border);">&#128266;</button>
   <button onclick="sendMessage()">Send</button>
 </div>
+  <div class="voice-hint" id="voice-hint" style="text-align: center; padding-bottom: 8px;">Voice: checking&hellip;</div>
   <script>
     const chatContainer = document.getElementById('chat-container');
     const userInput = document.getElementById('user-input');
+
+    const API = 'http://127.0.0.1:8000';
+
+    // -------------------------------------------------------------------
+    // Voice I/O — offline Vosk STT + Piper TTS via the FastAPI backend
+    // -------------------------------------------------------------------
+    const TARGET_SR = 16000;
+    let micStream = null, audioCtx = null, micSource = null, micProcessor = null;
+    let micChunks = [], isRecording = false, autoSpeak = false, lastSamples = null;
+
+    async function checkVoiceStatus() {
+      const el = document.getElementById('voice-hint');
+      try {
+        const st = await (await fetch(`${API}/api/voice/status`)).json();
+        const parts = [];
+        parts.push(st.stt_ready ? 'STT ready' : 'STT model missing');
+        parts.push(st.tts_ready ? 'TTS ready' : 'TTS voice missing');
+        el.textContent = `Voice: ${parts.join(' | ')} (offline, CPU)`;
+        el.style.color = st.stt_ready ? 'var(--green)' : 'var(--text-dim)';
+      } catch {
+        el.textContent = 'Voice: backend unreachable (start uvicorn on port 8000)';
+      }
+    }
+
+    function encodeWav(float32, sampleRate) {
+      const bytes = new ArrayBuffer(44 + float32.length * 2);
+      const view = new DataView(bytes);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + float32.length * 2, true);
+      writeStr(8, 'WAVE'); writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, float32.length * 2, true);
+      let o = 44;
+      for (let i = 0; i < float32.length; i++, o += 2) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Blob([view], { type: 'audio/wav' });
+    }
+
+    function downsampleTo16k(input, inputRate) {
+      if (inputRate === TARGET_SR) return input;
+      const ratio = inputRate / TARGET_SR;
+      const outLen = Math.floor(input.length / ratio);
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio, lo = Math.floor(pos), hi = Math.min(lo + 1, input.length - 1);
+        const frac = pos - lo;
+        out[i] = input[lo] * (1 - frac) + input[hi] * frac;
+      }
+      return out;
+    }
+
+    async function startRecording() {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      try { audioCtx = new AudioContext({ sampleRate: TARGET_SR }); }
+      catch { audioCtx = new AudioContext(); }
+      micSource = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      micChunks = [];
+      micProcessor.onaudioprocess = (e) => {
+        if (isRecording) micChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      };
+      micSource.connect(micProcessor);
+      micProcessor.connect(audioCtx.destination);
+      isRecording = true;
+      document.getElementById('mic-btn').classList.add('recording');
+    }
+
+    function stopRecording() {
+      isRecording = false;
+      document.getElementById('mic-btn').classList.remove('recording');
+      const rate = audioCtx ? audioCtx.sampleRate : TARGET_SR;
+      try { micProcessor.disconnect(); micSource.disconnect(); } catch { /* noop */ }
+      if (audioCtx && audioCtx.state !== 'closed') audioCtx.close();
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      audioCtx = micProcessor = micSource = micStream = null;
+      const merged = new Float32Array(micChunks.reduce((n, c) => n + c.length, 0));
+      let off = 0;
+      for (const c of micChunks) { merged.set(c, off); off += c.length; }
+      micChunks = [];
+      lastSamples = { samples: downsampleTo16k(merged, rate), rate: TARGET_SR };
+    }
+
+    window.toggleVoiceInput = async function() {
+      if (!isRecording) {
+        try { await startRecording(); userInput.placeholder = 'Listening... speak now'; }
+        catch (err) { appendMessage('assistant', `&#127908; Microphone access denied: ${err.message}`); }
+        return;
+      }
+      stopRecording();
+      userInput.placeholder = 'Transcribing...';
+      const { samples, rate } = lastSamples || { samples: new Float32Array(0), rate: TARGET_SR };
+      try {
+        const resp = await fetch(`${API}/api/transcribe`, { method: 'POST', body: encodeWav(samples, rate) });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(err.detail || 'Transcription failed');
+        }
+        const { text } = await resp.json();
+        if (!text) { userInput.placeholder = 'No speech detected — try again'; return; }
+        userInput.value = text;
+        userInput.placeholder = 'Type a command or drop a document...';
+        await sendMessage();
+      } catch (err) {
+        appendMessage('assistant', `&#127908; Voice error: ${err.message}`);
+        userInput.placeholder = 'Type a command or drop a document...';
+      }
+    };
+
+    window.toggleAutoSpeak = function() {
+      autoSpeak = !autoSpeak;
+      const el = document.getElementById('speak-btn');
+      el.classList.toggle('on', autoSpeak);
+      el.style.color = autoSpeak ? 'var(--green)' : 'var(--text-dim)';
+    };
+
+    async function speakText(text) {
+      try {
+        const resp = await fetch(`${API}/api/speak`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        if (!resp.ok) return;
+        const blob = await resp.blob();
+        new Audio(URL.createObjectURL(blob)).play();
+      } catch { /* TTS is best-effort */ }
+    }
+    window.speakText = speakText;
+
+    checkVoiceStatus();
 
     function appendMessage(sender, text, payload = null, isRag = false) {
       const div = document.createElement('div');
@@ -136,7 +286,14 @@
       chatContainer.scrollTop = chatContainer.scrollHeight;
     }
     
-
+    async function clearMemory() {
+      await fetch('http://127.0.0.1:8000/api/clear', { method: 'POST' });
+      chatContainer.innerHTML = `
+        <div class="message assistant">
+          <div class="msg-header">System Assistant</div>
+          Session memory cleared! What would you like to do next?
+        </div>`;
+    }
     async function handleFileUpload(file) {
       if (!file) return;
       appendMessage('user', `Uploaded document: <b>${file.name}</b>`);
@@ -145,7 +302,7 @@
       formData.append("file", file);
 
       try {
-        const res = await fetch('http://127.0.0.1:9000/api/upload', {
+        const res = await fetch('http://127.0.0.1:8000/api/upload', {
           method: 'POST',
           body: formData
         });
@@ -161,41 +318,72 @@
       await sendMessage();
     }
 
-    async function sendMessage() {
-      const text = userInput.value.trim();
-      if (!text) return;
+   async function sendMessage() {
+  const text = userInput.value.trim();
+  if (!text) return;
 
-      appendMessage('user', text);
-      userInput.value = '';
+  appendMessage('user', text);
+  userInput.value = '';
 
-      // Typing indicator placeholder
-      const loadingId = 'loading-' + Date.now();
-      const loadingDiv = document.createElement('div');
-      loadingDiv.className = 'message assistant';
-      loadingDiv.id = loadingId;
-      loadingDiv.innerHTML = `<div class="msg-header">System Assistant</div>Processing query locally...`;
-      chatContainer.appendChild(loadingDiv);
-      chatContainer.scrollTop = chatContainer.scrollHeight;
+  const msgId = 'msg-' + Date.now();
+  const msgDiv = document.createElement('div');
+  msgDiv.className = 'message assistant';
+  msgDiv.id = msgId;
+  msgDiv.innerHTML = `<div class="msg-header">Multi Agent Server</div><div class="stream-content">Connecting...</div>`;
+  chatContainer.appendChild(msgDiv);
+  chatContainer.scrollTop = chatContainer.scrollHeight;
 
-      try {
-        const res = await fetch('http://127.0.0.1:9000/api/query', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: text })
-        });
-        
-        const data = await res.json();
-        document.getElementById(loadingId).remove();
+  const contentDiv = msgDiv.querySelector('.stream-content');
 
-        const isRag = text.toLowerCase().includes('report') || text.toLowerCase().includes('rag');
-        const summary = data.summary || data.detail || JSON.stringify(data);
-        appendMessage('assistant', summary, data.payload || data, isRag);
+  try {
+    const response = await fetch('http://127.0.0.1:8000/api/query/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: text })
+    });
 
-      } catch (err) {
-        document.getElementById(loadingId).remove();
-        appendMessage('assistant', `⚠️ Failed to connect to FastAPI backend: ${err.message}`);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop(); // keep partial chunk
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const payload = JSON.parse(line.replace('data: ', '').trim());
+
+        if (payload.type === 'status') {
+          contentDiv.innerHTML = `<i>⚡ ${payload.content}</i>`;
+        } else if (payload.type === 'intent') {
+          contentDiv.innerHTML = `<i>⚡ Route: <b>${payload.route}</b> (${payload.latency_ms}ms) -> Target: ${payload.target}</i>`;
+        } else if (payload.type === 'cache_hit') {
+          contentDiv.innerHTML += `<br/><span style="color: var(--green);">⚡ [Cache Hit: 0ms]</span>`;
+        } else if (payload.type === 'done') {
+          const res = payload.result;
+          contentDiv.innerHTML = res.summary || JSON.stringify(res);
+          if (res.payload) {
+            const pbox = document.createElement('div');
+            pbox.className = 'payload-box';
+            pbox.innerHTML = `<pre>${JSON.stringify(res.payload, null, 2)}</pre>`;
+            msgDiv.appendChild(pbox);
+          }
+          if (autoSpeak && res.summary) await speakText(res.summary);
+        } else if (payload.type === 'error') {
+          contentDiv.innerHTML = `⚠️ Error: ${payload.message}`;
+        }
       }
+      chatContainer.scrollTop = chatContainer.scrollHeight;
     }
+  } catch (err) {
+    contentDiv.innerHTML = `⚠️ Failed to connect: ${err.message}`;
+  }
+}
   </script>
 </body>
 </html>

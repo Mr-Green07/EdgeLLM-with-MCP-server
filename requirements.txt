@@ -21,5 +21,9 @@ numpy>=1.24.0
 PyMuPDF>=1.24.0              # PDF text extraction (imported as `fitz`)
 python-docx>=1.1.0           # optional: .docx extraction
 
+# --- Voice I/O (offline STT + TTS, CPU-only) ---
+vosk>=0.3.45                 # speech-to-text (models/vosk, ~40 MB, ~50 MB RAM)
+piper-tts>=1.8.0             # text-to-speech, ONNX (models/piper, ~63 MB)
+
 # --- Testing ---
 pytest>=8.0.0

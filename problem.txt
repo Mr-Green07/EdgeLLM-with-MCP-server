@@ -7,3 +7,13 @@ Problems found/fixed in orchestrator/agent.py:
    - In execute_query, steps_taken stored live references to tool results and later mutated those results with data["steps"] = steps_taken (fast-exit) or last_result["steps"] = steps_taken (max steps). This made each stored step result point back to the whole steps list.
    - When FastAPI serialized the returned dict, jsonable_encoder recursed indefinitely (RecursionError) -> HTTP 500.
    - Fixed by deep-copying result data before storing it in steps_taken, so later "steps" annotations cannot create a circular graph.
+
+3. Additional circular reference in RAG handoff branch (FastAPI 500 / RecursionError).
+   - Location: orchestrator/agent.py, execute_query(), "generate_health_report" branch (around line 259-264 before fix).
+   - Cause: rag_result["steps"] = steps_taken + [{"step": step_idx, "tool": "rag_agent", "result": rag_result}] stored rag_result under its own "steps", making the returned dict self-referential.
+   - jsonable_encoder then recursed indefinitely (RecursionError) -> HTTP 500. Reproduced via FastAPI encoder; it succeeded after fix.
+   - Fix: deep-copy rag_result before nesting it:
+        import copy
+        nested_rag_result = copy.deepcopy(rag_result)
+        rag_result["steps"] = steps_taken + [{"step": step_idx, "tool": "rag_agent", "result": nested_rag_result}]
+   - Verified fast-exit (data["steps"]=steps_taken), finish, and max-steps (last_result["steps"]=steps_taken) paths also serialize without recursion.

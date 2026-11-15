@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import os
 import sys
-from pathlib import Path
 
 # Ensure Windows can locate CUDA / llama.cpp dependent DLLs before importing llama_cpp
 # if sys.platform == "win32":
@@ -22,14 +21,14 @@ from fastmcp import Client
 from mcp_server.server import mcp
 from orchestrator.rag_agent import RAGReportAgent
 from orchestrator.intent_classifier import FastIntentClassifier
-import os
+from orchestrator.memory import ConversationMemory
 # os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 
 
 MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "Qwen3.5-4BQ" / "model.gguf"
 
 class SystemAgentOrchestrator:
-    def __init__(self):
+    def __init__(self, use_gpu: bool = True):
         if not MODEL_PATH.exists():
             raise FileNotFoundError(f"GGUF model not found at: {MODEL_PATH}")
 
@@ -44,6 +43,10 @@ class SystemAgentOrchestrator:
         )
         self.rag_agent = RAGReportAgent(shared_llm=self.llm)
         self.classifier = FastIntentClassifier()
+        self._llm = None
+        self.use_gpu = use_gpu
+        self.memory = ConversationMemory(max_turns=5)
+
 
     async def get_compact_tool_prompt(
         self, client: Client, allowed_tools: list[str] | None = None, include_finish: bool = False
@@ -147,13 +150,20 @@ class SystemAgentOrchestrator:
 
     async def execute_query(self, user_prompt: str, max_steps: int = 3) -> dict:
         """Execute 1 to max_steps chained tool calls to fulfill the user prompt."""
+        self.memory.add_user_message(user_prompt)
         intent = self.classifier.classify(user_prompt)
         print(
             f"\n⚡ [Intent Classifier ({intent.latency_ms}ms)]: Route={intent.route} "
             f"| Target={intent.target_agent} | Tools={intent.matched_tools}"
         )
 
-
+        if intent.target_agent == "agent2_rag":
+            # If the user explicitly asks for a full diagnostic/health report:
+            if "health" in user_prompt.lower() or "report" in user_prompt.lower():
+                return await asyncio.to_thread(self.rag_agent.generate_health_report) # type: ignore
+                        
+            # Otherwise, answer the user's specific document question:
+            return await asyncio.to_thread(self.rag_agent.answer_query, user_prompt) # type: ignore
         if intent.route == "DIRECT_MCP_BYPASS" and intent.extracted_args and "action" in intent.extracted_args and intent.extracted_args["action"] == "get_time":
             from datetime import datetime
             current_t = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -218,18 +228,18 @@ class SystemAgentOrchestrator:
                 else:
                     current_user_msg = user_prompt
 
-                # response = await asyncio.to_thread(
-                response = self.llm.create_chat_completion(
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": current_user_msg}
-                    ],
-                    temperature=0.0,
-                    response_format={
-                        "type": "json_object",
-                        "schema": grammar_schema
-                    })
-                # ))
+                response = await asyncio.to_thread(
+                    self.llm.create_chat_completion,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": current_user_msg}
+                        ],
+                        temperature=0.0,
+                        response_format={
+                            "type": "json_object",
+                            "schema": grammar_schema
+                        }
+                )
 
                 raw_content = response["choices"][0]["message"]["content"] # pyright: ignore[reportIndexIssue]
                 print(f"\n[Step {step_idx} Model Decision]: {raw_content}")
@@ -256,7 +266,12 @@ class SystemAgentOrchestrator:
                             output_filename=tool_args.get("output_filename", "health_report.md"),
                             prefetched_stats=last_result.get("payload") if last_result else None
                         )
-                        rag_result["steps"] = steps_taken + [{"step": step_idx, "tool": "rag_agent", "result": rag_result}]
+                        import copy
+                        # Deep-copy rag_result before nesting it to avoid a self-referential
+                        # graph (rag_result["steps"] -> ... -> rag_result), which made
+                        # FastAPI's jsonable_encoder recurse forever (RecursionError).
+                        nested_rag_result = copy.deepcopy(rag_result)
+                        rag_result["steps"] = steps_taken + [{"step": step_idx, "tool": "rag_agent", "result": nested_rag_result}]
                         return rag_result
 
                     tool_result = await client.call_tool(tool_name, tool_args)
@@ -299,8 +314,7 @@ class SystemAgentOrchestrator:
                         "summary": f"Orchestrator failed at step {step_idx}: {str(e)}",
                         "raw_model_output": raw_content
                     }
-
-            # Reached max_steps; return the final accumulated result
+            
             last_result["steps"] = steps_taken
             return last_result
 

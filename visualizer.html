@@ -72,6 +72,19 @@
       padding: 7px 10px; border-radius: 6px; font-size: 12px; outline: none;
     }
     .prompt-input:focus { border-color: var(--gold); }
+    .btn-mic.recording {
+      background: rgba(239, 68, 68, 0.25);
+      border-color: var(--red);
+      color: #fecaca;
+      animation: mic-pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes mic-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.08); }
+    }
+    .voice-status { font-size: 10.5px; color: #94a3b8; margin-top: 4px; }
+    .voice-status.ok { color: var(--green); }
+    .voice-status.err { color: var(--red); }
 
     .hud-right {
       position: absolute; top: 96px; right: 16px; bottom: 16px; width: 400px; z-index: 10;
@@ -174,8 +187,11 @@
     <div class="section-title" style="margin-top: 4px;">Test Any Prompt Through Classifier</div>
     <div class="prompt-input-wrap">
       <input type="text" id="custom-prompt" class="prompt-input" placeholder="e.g. Check RAM / Generate health report..." />
-      <button class="btn" onclick="handleCustomPrompt()">Classify & Run</button>
+      <button class="btn btn-mic" id="mic-btn" onclick="toggleVoiceInput()" title="Voice input (offline Vosk STT)">&#127908; Mic</button>
+      <button class="btn" onclick="handleCustomPrompt()">Classify &amp; Run</button>
     </div>
+    <div class="voice-status" id="voice-status">Voice: checking&hellip;</div>
+    <div><button class="btn btn-speak" id="speak-btn" onclick="toggleAutoSpeak()" title="Speak results aloud (offline Piper TTS)">&#128266; Speak results: OFF</button></div>
   </div>
 
   <!-- Right Live Trace Log -->
@@ -606,7 +622,148 @@
       isRunning = false;
     };
 
-    window.handleCustomPrompt = function() {
+    // ---------------------------------------------------------------------
+    // Voice I/O — offline Vosk STT + Piper TTS via the FastAPI backend
+    // ---------------------------------------------------------------------
+    const TARGET_SR = 16000;
+    let micStream = null, audioCtx = null, micSource = null, micProcessor = null;
+    let micChunks = [], isRecording = false, autoSpeak = false;
+
+    async function checkVoiceStatus() {
+      const el = document.getElementById('voice-status');
+      try {
+        const resp = await fetch('/api/voice/status');
+        const st = await resp.json();
+        const parts = [];
+        parts.push(st.stt_ready ? 'STT ready' : 'STT model missing');
+        parts.push(st.tts_ready ? 'TTS ready' : 'TTS voice missing');
+        el.textContent = `Voice: ${parts.join(' | ')} (offline, CPU)`;
+        el.className = `voice-status ${st.stt_ready ? 'ok' : 'err'}`;
+      } catch {
+        el.textContent = 'Voice: backend unreachable';
+        el.className = 'voice-status err';
+      }
+    }
+
+    function encodeWav(float32, sampleRate) {
+      const bytes = new ArrayBuffer(44 + float32.length * 2);
+      const view = new DataView(bytes);
+      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + float32.length * 2, true);
+      writeStr(8, 'WAVE'); writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, float32.length * 2, true);
+      let o = 44;
+      for (let i = 0; i < float32.length; i++, o += 2) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Blob([view], { type: 'audio/wav' });
+    }
+
+    function downsampleTo16k(input, inputRate) {
+      if (inputRate === TARGET_SR) return input;
+      const ratio = inputRate / TARGET_SR;
+      const outLen = Math.floor(input.length / ratio);
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio, lo = Math.floor(pos), hi = Math.min(lo + 1, input.length - 1);
+        const frac = pos - lo;
+        out[i] = input[lo] * (1 - frac) + input[hi] * frac;
+      }
+      return out;
+    }
+
+    async function startRecording() {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      try { audioCtx = new AudioContext({ sampleRate: TARGET_SR }); }
+      catch { audioCtx = new AudioContext(); }
+      micSource = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      micChunks = [];
+      micProcessor.onaudioprocess = (e) => {
+        if (isRecording) micChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      };
+      micSource.connect(micProcessor);
+      micProcessor.connect(audioCtx.destination);
+      isRecording = true;
+      document.getElementById('mic-btn').classList.add('recording');
+    }
+
+    let lastSamples = null;
+
+    function stopRecording() {
+      isRecording = false;
+      document.getElementById('mic-btn').classList.remove('recording');
+      const rate = audioCtx ? audioCtx.sampleRate : TARGET_SR;
+      try { micProcessor.disconnect(); micSource.disconnect(); } catch { /* noop */ }
+      if (audioCtx && audioCtx.state !== 'closed') audioCtx.close();
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      audioCtx = micProcessor = micSource = micStream = null;
+      const merged = new Float32Array(micChunks.reduce((n, c) => n + c.length, 0));
+      let off = 0;
+      for (const c of micChunks) { merged.set(c, off); off += c.length; }
+      micChunks = [];
+      lastSamples = { samples: downsampleTo16k(merged, rate), rate: TARGET_SR };
+    }
+
+    window.toggleVoiceInput = async function() {
+      const input = document.getElementById('custom-prompt');
+      if (!isRecording) {
+        try { await startRecording(); input.placeholder = 'Listening... speak now'; }
+        catch (err) { alert('Microphone access denied: ' + err.message); }
+        return;
+      }
+      stopRecording();
+      input.placeholder = 'Transcribing...';
+      const { samples, rate } = lastSamples || { samples: new Float32Array(0), rate: TARGET_SR };
+      const wav = encodeWav(samples, rate);
+      try {
+        const resp = await fetch('/api/transcribe', { method: 'POST', body: wav });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(err.detail || 'Transcription failed');
+        }
+        const { text } = await resp.json();
+        if (!text) { input.placeholder = 'No speech detected — try again'; return; }
+        input.value = text;
+        input.placeholder = 'e.g. Check RAM / Generate health report...';
+        await handleCustomPrompt();
+        if (autoSpeak) await speakText('Task complete.');
+      } catch (err) {
+        alert('Voice error: ' + err.message);
+        input.placeholder = 'e.g. Check RAM / Generate health report...';
+      }
+    };
+
+    window.toggleAutoSpeak = function() {
+      autoSpeak = !autoSpeak;
+      const el = document.getElementById('speak-btn');
+      if (el) {
+        el.classList.toggle('recording', autoSpeak);
+        el.innerHTML = autoSpeak ? '&#128266; Speak results: ON' : '&#128266; Speak results: OFF';
+      }
+    };
+
+    async function speakText(text) {
+      try {
+        const resp = await fetch('/api/speak', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        if (!resp.ok) return;
+        const blob = await resp.blob();
+        new Audio(URL.createObjectURL(blob)).play();
+      } catch { /* TTS is best-effort */ }
+    }
+    window.speakText = speakText;
+
+    checkVoiceStatus();
+
+    window.handleCustomPrompt = async function() {
       const input = document.getElementById('custom-prompt');
       const val = input.value.trim().toLowerCase();
       if (!val) return;

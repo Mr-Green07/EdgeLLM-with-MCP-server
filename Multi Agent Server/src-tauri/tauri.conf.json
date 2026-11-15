@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' http: https: 'unsafe-eval' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000;"
+      "csp": "default-src 'self' http: https: 'unsafe-eval' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000 blob:; media-src 'self' blob:;"
     }
   },
   "bundle": {

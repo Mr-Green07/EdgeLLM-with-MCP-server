@@ -18,6 +18,7 @@ class WorkspaceRAGEngine:
         self.workspace_dir = workspace_dir
         self.chunk_size = chunk_size
         self.chunks: list[dict[str, Any]] = []
+        self._file_mtimes: dict[str, int] = {}
 
     def _tokenize(self, text: str) -> list[str]:
         return re.findall(r"\b[a-zA-Z0-9_]+\b", text.lower())
@@ -25,29 +26,52 @@ class WorkspaceRAGEngine:
     def index_workspace(self) -> int:
         """Scan workspace for readable documents and split into chunks."""
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
-        self.chunks.clear()
-
         allowed_exts = {".txt", ".md", ".json", ".log", ".csv"}
-        for file_path in self.workspace_dir.rglob("*"):
-            if file_path.is_file() and file_path.suffix.lower() in allowed_exts:
-                # Skip previously generated output reports so we don't self-loop
-                if file_path.name.startswith("health_report"):
-                    continue
+        current_files: dict[str, Path] = {}
+
+
+        for p in self.workspace_dir.rglob("*"):
+            if p.is_file() and p.suffix.lower() in allowed_exts:
+                if not p.name.startswith("health_report"):
+                    current_files[p.as_posix()] = p
+
+        # 1. Purge deleted files from memory
+        deleted_paths = set(self._file_mtimes.keys()) - set(current_files.keys())
+        if deleted_paths:
+            self.chunks = [c for c in self.chunks if c["full_path"] not in deleted_paths]
+            for dp in deleted_paths:
+                del self._file_mtimes[dp]
+
+        # 2. Ingest modified or newly added files
+        updated_any = False
+        for path_str, path_obj in current_files.items():
+            try:
+                mtime = path_obj.stat().st_mtime_ns
+            except OSError:
+                continue
+
+            if path_str not in self._file_mtimes or self._file_mtimes[path_str] != mtime:
+                updated_any = True
+                self._file_mtimes[path_str] = mtime
+                # Drop old chunks for this file
+                self.chunks = [c for c in self.chunks if c["full_path"] != path_str]
+
                 try:
-                    text = file_path.read_text(encoding="utf-8", errors="ignore").strip()
+                    text = path_obj.read_text(encoding="utf-8", errors="ignore").strip()
                     if not text:
                         continue
-                    # Chunk by character window with light overlap
                     step = max(100, self.chunk_size - 50)
                     for i in range(0, len(text), step):
                         snippet = text[i : i + self.chunk_size]
                         self.chunks.append({
-                            "source": file_path.relative_to(self.workspace_dir).as_posix(),
+                            "full_path": path_str,
+                            "source": path_obj.relative_to(self.workspace_dir).as_posix(),
                             "text": snippet,
                             "tokens": self._tokenize(snippet),
                         })
                 except Exception:
                     continue
+
         return len(self.chunks)
 
 
@@ -175,8 +199,8 @@ class RAGReportAgent:
                 response_format={"type": "json_object", "schema": schema},
             )
 
-            raw_eval = response["choices"][0]["message"]["content"]
-            eval_data = json.loads(raw_eval)
+            raw_eval = response["choices"][0]["message"]["content"] # type: ignore
+            eval_data = json.loads(raw_eval) # type: ignore
 
             # 4. Format clean Markdown report
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -217,3 +241,45 @@ class RAGReportAgent:
                     "evaluation": eval_data,
                 },
             }
+
+    def get_llm(self) -> Llama:
+        """Return the shared language model used by this agent."""
+        return self.llm
+
+    def answer_query(self, query: str, chat_history: list[dict[str, str]] | None = None) -> dict:
+        self.rag.index_workspace()
+        top_chunks = self.rag.retrieve(query, top_k=3)
+
+        context_text = "\n\n".join([f"[{c['source']}]\n{c['text']}" for c in top_chunks]) if top_chunks else "No documents matched."
+        sources = list({c['source'] for c in top_chunks}) if top_chunks else []
+
+        system_prompt = (
+            "You are a helpful desktop system assistant. Answer user queries based on the provided "
+            "document context and prior conversation history. Be direct and concise."
+        )
+
+        # Build message chain: System -> Prior History -> Current Question + Context
+        messages = [{"role": "system", "content": system_prompt}]
+        
+        if chat_history:
+            # Exclude the very last message since we will format it with context below
+            messages.extend(chat_history[:-1])
+
+        messages.append({
+            "role": "user",
+            "content": f"Document Context:\n{context_text}\n\nUser Question: {query}"
+        })
+
+        llm = self.get_llm()
+        response = llm.create_chat_completion(
+            messages=messages, # type: ignore
+            max_tokens=512,
+            temperature=0.2
+        )
+
+        answer = response["choices"][0]["message"]["content"].strip() # type: ignore
+        return {
+            "status": "success",
+            "summary": answer,
+            "payload": {"sources": sources, "retrieved_chunks": len(top_chunks)}
+        }

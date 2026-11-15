@@ -66,7 +66,29 @@ Run the orchestrator:
 python orchestrator/agent.py
 ```
 
-Run the tests:
+## Voice I/O (offline)
+
+Voice input (STT) and spoken responses (TTS) run entirely offline on CPU:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/transcribe` | Speech-to-text: 16 kHz mono PCM WAV upload → `{"text": ...}` |
+| `POST /api/speak` | Text-to-speech: `{"text": ...}` → WAV audio stream |
+| `GET /api/voice/status` | Whether both models are installed |
+
+Models live in `models/vosk` (Vosk small English, ~40 MB) and
+`models/piper/en_US-lessac-medium` (Piper voice, ~63 MB). Download them once
+while online, then everything works offline:
+
+```powershell
+python scripts/download_voice_models.py
+```
+
+The `visualizer.html` frontend includes a Mic button (record → transcribe →
+run) and a "Speak results" toggle. Paths can be overridden with
+`VOSK_MODEL_PATH` and `PIPER_VOICE_PATH`.
+
+## Run tests
 
 ```powershell
 pytest
