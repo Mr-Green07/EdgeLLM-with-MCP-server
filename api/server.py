@@ -8,14 +8,15 @@ import shutil
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, File, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
 from orchestrator.agent import SystemAgentOrchestrator
-from voice.stt import transcribe_wav, stt_ready
-from voice.tts import synthesize_wav, tts_ready
+from orchestrator.voice_engine import BilingualVoiceEngine
+
 
 app = FastAPI(title="Multi Agent Server API", version="1.0.0")
 WORKSPACE_DIR = Path(__file__).resolve().parent.parent / "workspace"
+voice_engine = BilingualVoiceEngine()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -52,6 +53,8 @@ class TelemetryCache:
 
 cache = TelemetryCache(ttl_seconds=5.0)
 
+class TTSRequest(BaseModel):
+    text: str
 
 async def event_generator(prompt: str) -> AsyncGenerator[str, None]:
     yield f"data: {json.dumps({'type': 'status', 'content': 'Classifying intent...'})}\n\n"
@@ -89,15 +92,44 @@ async def execute_query_stream(req: QueryRequest):
         media_type="text/event-stream"
     )
 
-@app.get("/api/health")
-async def health_check():
-    return {"status": "healthy", "model": "Qwen3.5-4BQ"}
+
 
 
 @app.get("/health")
 async def health_check_alias():
     """Alias for /api/health (some clients poll the bare path)."""
     return {"status": "healthy", "model": "Qwen3.5-4BQ"}
+
+
+OPENAI_MODEL_ID = "Qwen3.5-4BQ"
+
+
+def _openai_model_card() -> dict:
+    return {
+        "id": OPENAI_MODEL_ID,
+        "object": "model",
+        "created": 0,
+        "owned_by": "local",
+    }
+
+
+@app.get("/v1/models")
+async def openai_list_models(request: Request):
+    # print(
+    #     "[OpenAI-compat] GET /v1/models"
+    #     f" origin={request.headers.get('origin', '-')}"
+    #     f" referer={request.headers.get('referer', '-')}"
+    #     f" ua={request.headers.get('user-agent', '-')}",
+    #     flush=True,
+    # )
+    return {"object": "list", "data": [_openai_model_card()]}
+
+
+@app.get("/v1/models/{model_id}")
+async def openai_get_model(model_id: str):
+    if model_id != OPENAI_MODEL_ID:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+    return _openai_model_card()
 
 @app.post("/api/upload")
 async def upload_document(file: UploadFile = File(...)):
@@ -122,64 +154,27 @@ async def clear_chat_memory():
     return {"status": "success", "summary": "Memory wiped clean."}
 
 
-# ---------------------------------------------------------------------------
-# Voice I/O endpoints (offline: Vosk STT + Piper TTS, both CPU-only)
-# ---------------------------------------------------------------------------
+@app.post("/api/voice/stt")
+async def speech_to_text(audio: UploadFile = File(...)):
+    raw_bytes = await audio.read()
+    result = await asyncio.to_thread(voice_engine.transcribe_bytes, raw_bytes)
+    return {"status": "success", **result}
 
-class SpeakRequest(BaseModel):
-    text: str
-
-
-@app.get("/api/voice/status")
-async def voice_status():
-    return {
-        "stt_ready": stt_ready(),
-        "tts_ready": tts_ready(),
-        "stt_engine": "vosk-small-en-us",
-        "tts_engine": "piper-en_US-lessac-medium",
-    }
+@app.post("/api/voice/tts")
+async def text_to_speech(req: TTSRequest):
+    wav_bytes = await asyncio.to_thread(voice_engine.synthesize_wav_bytes, req.text)
+    return Response(content=wav_bytes, media_type="audio/wav")
 
 
+# Backwards-compatible aliases used by visualizer.html and the README.
 @app.post("/api/transcribe")
-async def transcribe_audio(request: Request):
-    """Speech-to-text.
-
-    Accepts either a raw 16 kHz mono PCM WAV body (Content-Type audio/wav
-    or application/octet-stream) or a multipart form with a `file` field.
-    """
-    content_type = request.headers.get("content-type", "")
-    if content_type.startswith("multipart/"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="Missing 'file' field in multipart form.")
-        wav_bytes = await upload.read()
-    else:
-        wav_bytes = await request.body()
-    if not wav_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
-    try:
-        result = await asyncio.to_thread(transcribe_wav, wav_bytes)
-    except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"status": "success", "text": result["text"], "duration_s": result["duration_s"]}
+async def transcribe_alias(audio: UploadFile = File(...)):
+    return await speech_to_text(audio)
 
 
 @app.post("/api/speak")
-async def speak_text(req: SpeakRequest):
-    """Text-to-speech: returns 22.05 kHz mono WAV audio for the client to play."""
-    try:
-        wav_bytes = await asyncio.to_thread(synthesize_wav, req.text)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if not wav_bytes:
-        raise HTTPException(status_code=400, detail="Text is empty.")
-    return StreamingResponse(
-        io.BytesIO(wav_bytes),
-        media_type="audio/wav",
-        headers={"Content-Disposition": "inline; filename=speech.wav"},
-    )
-
+async def speak_alias(req: TTSRequest):
+    return await text_to_speech(req)
 
 
 if __name__ == "__main__":

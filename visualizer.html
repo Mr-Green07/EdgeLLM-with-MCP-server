@@ -626,8 +626,11 @@
     // Voice I/O — offline Vosk STT + Piper TTS via the FastAPI backend
     // ---------------------------------------------------------------------
     const TARGET_SR = 16000;
+    const SILENCE_THRESHOLD = 0.01;   // RMS below this = silence
+    const SILENCE_TIMEOUT_MS = 2000;  // auto-stop after 2s of silence
     let micStream = null, audioCtx = null, micSource = null, micProcessor = null;
     let micChunks = [], isRecording = false, autoSpeak = false;
+    let silenceStart = null, silenceTimer = null;
 
     async function checkVoiceStatus() {
       const el = document.getElementById('voice-status');
@@ -684,7 +687,31 @@
       micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
       micChunks = [];
       micProcessor.onaudioprocess = (e) => {
-        if (isRecording) micChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        if (!isRecording) return;
+        const channelData = e.inputBuffer.getChannelData(0);
+        micChunks.push(new Float32Array(channelData));
+
+        // --- Silence detection: compute RMS energy of this chunk ---
+        let sum = 0;
+        for (let i = 0; i < channelData.length; i++) sum += channelData[i] * channelData[i];
+        const rms = Math.sqrt(sum / channelData.length);
+
+        if (rms < SILENCE_THRESHOLD) {
+          // Audio is silent
+          if (silenceStart === null) silenceStart = performance.now();
+          if (performance.now() - silenceStart >= SILENCE_TIMEOUT_MS && micChunks.length > 2) {
+            // 2 seconds of silence detected — auto-stop & submit
+            if (!silenceTimer) {
+              silenceTimer = setTimeout(() => {
+                if (isRecording) toggleVoiceInput();   // triggers stop + transcribe + run
+              }, 0);
+            }
+          }
+        } else {
+          // Speech detected — reset silence counter
+          silenceStart = null;
+          if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+        }
       };
       micSource.connect(micProcessor);
       micProcessor.connect(audioCtx.destination);
@@ -696,6 +723,8 @@
 
     function stopRecording() {
       isRecording = false;
+      silenceStart = null;
+      if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
       document.getElementById('mic-btn').classList.remove('recording');
       const rate = audioCtx ? audioCtx.sampleRate : TARGET_SR;
       try { micProcessor.disconnect(); micSource.disconnect(); } catch { /* noop */ }

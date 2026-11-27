@@ -38,7 +38,11 @@
     }
     .chip {
       background: var(--panel); border: 1px solid var(--border); color: var(--text);
-      padding: 6px 12px; border-radius: 16px; font-size: 12px; cursor: pointer; transition: all 0.2s;
+      padding: 6px 18px; border-radius: 16px; font-size: 12px; cursor: pointer; transition: all 0.2s;
+    }
+    .chipss {
+      background: var(--panel); border: 1px solid var(--border); color: var(--text);
+      padding: 6px 18px; border-radius: 16px; font-size: 12px; cursor: pointer; transition: all 0.2s;
     }
     .chip:hover { border-color: var(--cyan); color: var(--cyan); background: var(--panel-hover); }
 
@@ -97,6 +101,7 @@
   <header>
     <div class="brand">⚡ MULTI AGENT SERVER</div>
     <div class="status-pill"><div class="status-dot"></div>Qwen3.5-4BQ (Ready)</div>
+    <div class="chip" onclick="clearMemory()">🧹 Clear History</div>
   </header>
 
   <div class="chips-bar">
@@ -113,16 +118,17 @@
       Hello! I am your local Multi Agent Server. Type a command or click a quick action chip above.
     </div>
   </div>
-
-  <div class="chip" onclick="clearMemory()">🧹 Clear History</div>
   <div class="input-wrapper">
-  <input type="file" id="file-input" style="display: none;" accept=".txt,.md,.json,.log,.csv" onchange="handleFileUpload(this.files[0])" />
-  <button onclick="document.getElementById('file-input').click()" title="Upload Document" style="background: #1e293b; color: var(--cyan); border: 1px solid var(--border);">📎</button>
-  <input type="text" id="user-input" placeholder="Type a command or drop a document..." onkeydown="if(event.key==='Enter') sendMessage()" />
-  <button class="btn-mic" id="mic-btn" onclick="toggleVoiceInput()" title="Voice input (offline Vosk STT)" style="background: #1e293b; color: var(--cyan); border: 1px solid var(--border);">&#127908;</button>
-  <button class="btn-speak" id="speak-btn" onclick="toggleAutoSpeak()" title="Speak responses aloud (offline Piper TTS)" style="background: #1e293b; color: var(--text-dim); border: 1px solid var(--border);">&#128266;</button>
-  <button onclick="sendMessage()">Send</button>
-</div>
+    <input type="file" id="file-input" style="display: none;" accept=".txt,.md,.json,.log,.csv" onchange="handleFileUpload(this.files[0])" />
+    <button onclick="document.getElementById('file-input').click()" title="Upload Document">📎</button>
+    <button id="mic-btn" onclick="toggleRecording()" title="Hold or Click to Speak (Hindi/English)">🎙️</button>
+    <button id="tts-toggle" onclick="toggleAutoSpeak()" title="Toggle Voice Reply">🔊 On</button>
+    <input type="text" id="user-input" placeholder="Type or speak in English / Hindi..." onkeydown="if(event.key==='Enter') sendMessage()" />
+    <button onclick="sendMessage()">Send</button>
+  </div>
+
+  
+    
   <div class="voice-hint" id="voice-hint" style="text-align: center; padding-bottom: 8px;">Voice: checking&hellip;</div>
   <script>
     const chatContainer = document.getElementById('chat-container');
@@ -133,23 +139,74 @@
     // -------------------------------------------------------------------
     // Voice I/O — offline Vosk STT + Piper TTS via the FastAPI backend
     // -------------------------------------------------------------------
-    const TARGET_SR = 16000;
-    let micStream = null, audioCtx = null, micSource = null, micProcessor = null;
-    let micChunks = [], isRecording = false, autoSpeak = false, lastSamples = null;
+    
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let autoSpeak = true;
 
-    async function checkVoiceStatus() {
-      const el = document.getElementById('voice-hint');
-      try {
-        const st = await (await fetch(`${API}/api/voice/status`)).json();
-        const parts = [];
-        parts.push(st.stt_ready ? 'STT ready' : 'STT model missing');
-        parts.push(st.tts_ready ? 'TTS ready' : 'TTS voice missing');
-        el.textContent = `Voice: ${parts.join(' | ')} (offline, CPU)`;
-        el.style.color = st.stt_ready ? 'var(--green)' : 'var(--text-dim)';
-      } catch {
-        el.textContent = 'Voice: backend unreachable (start uvicorn on port 8000)';
-      }
+    function toggleAutoSpeak() {
+      autoSpeak = !autoSpeak;
+      document.getElementById('tts-toggle').textContent = autoSpeak ? '🔊 On' : '🔇 Off';
     }
+
+    async function toggleRecording() {
+      const micBtn = document.getElementById('mic-btn');
+
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        mediaRecorder.stop();
+        micBtn.textContent = '🎙️';
+        micBtn.style.background = '';
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioChunks = [];
+      mediaRecorder = new MediaRecorder(stream);
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+        const formData = new FormData();
+        formData.append('audio', audioBlob, 'command.webm');
+
+        userInput.placeholder = 'Transcribing voice...';
+        try {
+          const res = await fetch('http://127.0.0.1:8000/api/voice/stt', {
+            method: 'POST',
+            body: formData
+          });
+          const data = await res.json();
+          if (data.text) {
+            userInput.value = data.text;
+            sendMessage(); // Automatically execute the spoken command
+          }
+        } finally {
+          userInput.placeholder = 'Type or speak in English / Hindi...';
+        }
+      };
+
+      mediaRecorder.start();
+      micBtn.textContent = '⏹️';
+      micBtn.style.background = '#dc2626';
+    }
+
+    async function speakReply(text) {
+      if (!autoSpeak || !text) return;
+      const res = await fetch('http://127.0.0.1:8000/api/voice/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      const wavBlob = await res.blob();
+      const audioUrl = URL.createObjectURL(wavBlob);
+      const audio = new Audio(audioUrl);
+      audio.play();
+    }
+    
 
     function encodeWav(float32, sampleRate) {
       const bytes = new ArrayBuffer(44 + float32.length * 2);
@@ -373,7 +430,7 @@
             pbox.innerHTML = `<pre>${JSON.stringify(res.payload, null, 2)}</pre>`;
             msgDiv.appendChild(pbox);
           }
-          if (autoSpeak && res.summary) await speakText(res.summary);
+          if (res.summary) await speakReply(res.summary);
         } else if (payload.type === 'error') {
           contentDiv.innerHTML = `⚠️ Error: ${payload.message}`;
         }
