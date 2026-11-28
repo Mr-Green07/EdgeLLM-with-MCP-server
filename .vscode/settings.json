@@ -1,4 +1,7 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:venv",
-    "files.autoSave": "afterDelay"
+    "files.autoSave": "afterDelay",
+    "rust-analyzer.linkedProjects": [
+        "./UI/src-tauri/Cargo.toml"
+    ]
 }

@@ -226,3 +226,5 @@ log.txt
 /Testing_frameworks
 /llama.cpp
 .claude
+UI/src-tauri/binaries/
+binaries/

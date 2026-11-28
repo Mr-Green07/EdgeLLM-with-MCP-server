@@ -7,7 +7,9 @@ import numpy as np
 from faster_whisper import WhisperModel
 from piper import PiperVoice
 
-PIPER_DIR = Path(__file__).resolve().parent.parent / "models" / "piper"
+from config import get_project_root
+
+PIPER_DIR = get_project_root() / "models" / "piper"
 TARGET_SAMPLE_RATE = 16000
 
 class BilingualVoiceEngine:

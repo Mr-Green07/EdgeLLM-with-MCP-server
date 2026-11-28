@@ -5,11 +5,12 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from config import get_project_root
 from fastmcp import Client
 from llama_cpp import Llama
 from mcp_server.server import mcp
 
-WORKSPACE_DIR = Path(__file__).resolve().parent.parent / "workspace"
+WORKSPACE_DIR = get_project_root() / "workspace"
 
 class WorkspaceRAGEngine:
     """Zero-VRAM BM25 lexical retriever over sandboxed workspace documents."""
@@ -139,7 +140,7 @@ class RAGReportAgent:
             stats[metric] = res.data.get("payload", {})
         return stats
 
-    async def generate_and_save_health_report(
+    async def generate_health_report(
         self,
         query: str = "system health baseline thresholds guidelines",
         output_filename: str = "health_report.md",

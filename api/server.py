@@ -1,3 +1,4 @@
+from mcp_server.tools.power import execute_power_session
 import asyncio
 import argparse
 import io
@@ -10,12 +11,14 @@ from fastapi import FastAPI, HTTPException, File, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
+from config import get_project_root
 from orchestrator.agent import SystemAgentOrchestrator
 from orchestrator.voice_engine import BilingualVoiceEngine
+import os
 
 
 app = FastAPI(title="Multi Agent Server API", version="1.0.0")
-WORKSPACE_DIR = Path(__file__).resolve().parent.parent / "workspace"
+WORKSPACE_DIR = get_project_root() / "workspace"
 voice_engine = BilingualVoiceEngine()
 app.add_middleware(
     CORSMiddleware,
@@ -57,6 +60,13 @@ class TTSRequest(BaseModel):
     text: str
 
 async def event_generator(prompt: str) -> AsyncGenerator[str, None]:
+    parts = prompt.strip().split()
+    if len(parts) == 3 and parts[0].lower() == "confirm":
+        _, action, token = parts
+        # pyrefly: ignore[bad-argument-type]
+        result = execute_power_session(action=action, confirmation_token=token)
+        yield f"data: {json.dumps({'type': 'done', 'result': result})}\n\n"
+        return
     yield f"data: {json.dumps({'type': 'status', 'content': 'Classifying intent...'})}\n\n"
     
     # Check TTL Cache first for simple read-only queries
@@ -93,12 +103,25 @@ async def execute_query_stream(req: QueryRequest):
     )
 
 
-
-
 @app.get("/health")
-async def health_check_alias():
-    """Alias for /api/health (some clients poll the bare path)."""
-    return {"status": "healthy", "model": "Qwen3.5-4BQ"}
+async def health_check():
+    docs_dir = "documents"
+    doc_count = (
+        len([f for f in os.listdir(docs_dir) if os.path.isfile(os.path.join(docs_dir, f))])
+        if os.path.exists(docs_dir)
+        else 0
+    )
+    return {
+        "status": "healthy",
+        "model": "Qwen3.5-4BQ",
+        "compute": "GPU",  # or read dynamically from your llama.cpp/torch config
+        "rag_docs": doc_count,
+    }
+
+# @app.get("/health")
+# async def health_check_alias():
+#     """Alias for /api/health (some clients poll the bare path)."""
+#     return {"status": "healthy", "model": "Qwen3.5-4BQ"}
 
 
 OPENAI_MODEL_ID = "Qwen3.5-4BQ"

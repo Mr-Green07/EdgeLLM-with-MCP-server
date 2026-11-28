@@ -4,116 +4,31 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Multi Agent Server - Chat</title>
-  <style>
-    :root {
-      --bg: #07090e;
-      --panel: #0f172a;
-      --panel-hover: #1e293b;
-      --border: #334155;
-      --cyan: #00f2fe;
-      --purple: #a855f7;
-      --green: #10b981;
-      --text: #e2e8f0;
-      --text-dim: #94a3b8;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
-    body { background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-
-    /* Header */
-    header {
-      background: var(--panel); border-bottom: 1px solid var(--border);
-      padding: 14px 24px; display: flex; justify-content: space-between; align-items: center;
-    }
-    .brand { font-size: 15px; font-weight: 700; color: var(--cyan); letter-spacing: 0.5px; }
-    .status-pill {
-      background: rgba(16, 185, 129, 0.15); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.4);
-      padding: 4px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;
-    }
-    .status-dot { width: 7px; height: 7px; background: var(--green); border-radius: 50%; box-shadow: 0 0 8px var(--green); }
-
-    /* Quick Action Chips */
-    .chips-bar {
-      padding: 10px 24px; background: rgba(15, 23, 42, 0.5); border-bottom: 1px solid var(--border);
-      display: flex; gap: 8px; overflow-x: auto; white-space: nowrap;
-    }
-    .chip {
-      background: var(--panel); border: 1px solid var(--border); color: var(--text);
-      padding: 6px 18px; border-radius: 16px; font-size: 12px; cursor: pointer; transition: all 0.2s;
-    }
-    .chipss {
-      background: var(--panel); border: 1px solid var(--border); color: var(--text);
-      padding: 6px 18px; border-radius: 16px; font-size: 12px; cursor: pointer; transition: all 0.2s;
-    }
-    .chip:hover { border-color: var(--cyan); color: var(--cyan); background: var(--panel-hover); }
-
-    /* Chat Container */
-    #chat-container {
-      flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; max-width: 900px; width: 100%; margin: 0 auto;
-    }
-    .message {
-      max-width: 80%; padding: 12px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; word-break: break-word;
-    }
-    .message.user {
-      background: #1e293b; color: #fff; align-self: flex-end; border: 1px solid var(--border);
-    }
-    .message.assistant {
-      background: var(--panel); color: var(--text); align-self: flex-start; border: 1px solid var(--border); border-left: 3px solid var(--cyan);
-    }
-    .message.assistant.rag { border-left-color: var(--purple); }
-    .msg-header { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-dim); margin-bottom: 4px; display: flex; justify-content: space-between; }
-    .payload-box {
-      margin-top: 8px; background: #020617; border: 1px solid var(--border); padding: 8px 10px; border-radius: 6px;
-      font-family: 'Courier New', monospace; font-size: 11.5px; color: #cbd5e1; max-height: 150px; overflow-y: auto;
-    }
-
-    /* Input Bar */
-    .input-wrapper {
-      padding: 16px 24px; background: var(--panel); border-top: 1px solid var(--border);
-      display: flex; gap: 10px; max-width: 900px; width: 100%; margin: 0 auto;
-    }
-    input {
-      flex: 1; background: #020617; border: 1px solid var(--border); color: #fff;
-      padding: 10px 14px; border-radius: 8px; font-size: 13.5px; outline: none; transition: border-color 0.2s;
-    }
-    input:focus { border-color: var(--cyan); }
-    button {
-      background: var(--cyan); color: #000; border: none; padding: 0 20px; border-radius: 8px;
-      font-weight: 700; font-size: 13px; cursor: pointer; transition: opacity 0.2s;
-    }
-    button:hover { opacity: 0.88; }
-    .btn-mic.recording {
-      background: rgba(239, 68, 68, 0.35); color: #fecaca;
-      border: 1px solid #ef4444; animation: mic-pulse 1.2s ease-in-out infinite;
-    }
-    @keyframes mic-pulse {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
-      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.08); }
-    }
-    .btn-speak.on {
-      background: rgba(16, 185, 129, 0.35); color: var(--green);
-      border: 1px solid rgba(16, 185, 129, 0.5);
-    }
-    .voice-hint { font-size: 10.5px; color: var(--text-dim); }
-
-    /* Per-message speaker button */
-    .btn-speak-msg {
-      background: none; border: 1px solid var(--border); color: var(--text-dim);
-      padding: 3px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
-      transition: all 0.2s; margin-top: 8px; display: inline-flex; align-items: center; gap: 4px;
-    }
-    .btn-speak-msg:hover { border-color: var(--green); color: var(--green); background: rgba(16, 185, 129, 0.1); }
-    .btn-speak-msg.playing { border-color: var(--green); color: var(--green); background: rgba(16, 185, 129, 0.15); }
-    .btn-speak-msg:disabled { opacity: 0.5; cursor: not-allowed; }
-  </style>
+  <link rel="stylesheet" href="/src/styles.css" />
+  <script type="module" src="/src/main.ts"></script>
 </head>
 <body>
 
+  <div id="custom-titlebar" class="titlebar" style="display: none;">
+    <div class="titlebar-drag" data-tauri-drag-region>
+      <span class="titlebar-title" data-tauri-drag-region>EdgeLLM with MCP Servers</span>
+    </div>
+    <div class="titlebar-controls">
+      <button id="titlebar-minimize" class="mini" title="Minimize">🟢</button>
+      <button id="titlebar-maximize" class="maxi" title="Maximize">🟡</button>
+      <button id="titlebar-close" class="close-btn" title="Hide to Tray">🔴</button>
+    </div>
+  </div>
   <header>
     <div class="brand">⚡ MULTI AGENT SERVER</div>
-    <div class="status-pill"><div class="status-dot"></div>Qwen3.5-4BQ (Ready)</div>
+    <div id="status-badge" class="status-badge online" title="Backend Telemetry">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-model">GPU · Qwen3.5-4BQ</span>
+        <span class="status-divider">|</span>
+        <span id="status-rag">📄 0 docs</span>
+    </div>
     <div class="chip" onclick="clearMemory()">🧹 Clear History</div>
   </header>
-
   <div class="chips-bar">
     <div class="chip" onclick="sendPreset('Check my memory usage')">📊 Check RAM</div>
     <div class="chip" onclick="sendPreset('Check CPU stats')">💻 Check CPU</div>
@@ -132,9 +47,25 @@
     <input type="file" id="file-input" style="display: none;" accept=".txt,.md,.json,.log,.csv" onchange="handleFileUpload(this.files[0])" />
     <button onclick="document.getElementById('file-input').click()" title="Upload Document">📎</button>
     <button id="mic-btn" onclick="toggleRecording()" title="Hold or Click to Speak (Hindi/English)">🎙️</button>
+    <canvas id="mic-waveform" width="90" height="28" style="display: none;"></canvas>
 
     <input type="text" id="user-input" placeholder="Type or speak in English / Hindi..." onkeydown="if(event.key==='Enter') sendMessage()" />
     <button onclick="sendMessage()">Send</button>
+  </div>
+  <div id="tier3-modal-backdrop" class="tier3-backdrop" style="display: none;">
+    <div class="tier3-modal" role="dialog" aria-modal="true" aria-labelledby="tier3-title">
+      <div class="tier3-header">
+        <span class="tier3-badge">⚠️ TIER-3 DESTRUCTIVE ACTION</span>
+        <span id="tier3-timer" class="tier3-timer">120s</span>
+      </div>
+      <h3 id="tier3-title">Confirm System Action</h3>
+      <p id="tier3-desc" class="tier3-desc"></p>
+      <div id="tier3-token-box" class="tier3-token-box"></div>
+      <div class="tier3-actions">
+        <button id="tier3-cancel-btn" class="tier3-btn cancel" onclick="closeTier3Modal()">Cancel</button>
+        <button id="tier3-confirm-btn" class="tier3-btn confirm" onclick="confirmTier3Action()">Confirm &amp; Execute</button>
+      </div>
+    </div>
   </div>
 
   
@@ -149,7 +80,9 @@
     // -------------------------------------------------------------------
     // Voice I/O — offline Vosk STT + Piper TTS via the FastAPI backend
     // -------------------------------------------------------------------
-    
+    let tier3TimerInterval = null;
+    let activeTier3Token = null;
+    let activeTier3Action = null;
     let mediaRecorder = null;
     let audioChunks = [];
 
@@ -165,6 +98,19 @@
 
     // Per-message TTS: speak the text of a specific chat message
     let currentTTSAudio = null;
+    function stopActiveTTS() {
+        if (currentTTSAudio) {
+          currentTTSAudio.pause();
+          currentTTSAudio.currentTime = 0;
+          currentTTSAudio = null;
+        }
+        document.querySelectorAll('.btn-speak-msg.playing').forEach(b => {
+          b.classList.remove('playing');
+          b.textContent = '🔊 Listen';
+      });
+      const stopBtn = document.getElementById('tts-stop-btn');
+      if (stopBtn) stopBtn.style.display = 'none';
+    }
     async function speakMessageText(btn, text) {
       // If already playing, stop it
       if (currentTTSAudio && !currentTTSAudio.paused) {
@@ -191,6 +137,8 @@
         btn.textContent = '⏹️ Stop';
         btn.disabled = false;
         currentTTSAudio.play();
+        const stopBtn = document.getElementById('tts-stop-btn');
+        if (stopBtn) stopBtn.style.display = 'inline-flex';
         currentTTSAudio.onended = () => {
           btn.classList.remove('playing');
           btn.textContent = '🔊 Listen';
@@ -404,7 +352,7 @@
     }
     window.speakText = speakText;
 
-    checkVoiceStatus();
+    // checkVoiceStatus();
 
     function appendMessage(sender, text, payload = null, isRag = false) {
       const div = document.createElement('div');
@@ -466,87 +414,204 @@
         appendMessage('assistant', `⚠️ Failed to upload document: ${err.message}`);
       }
     }
-
+    refreshStatusBadge();
     async function sendPreset(text) {
       userInput.value = text;
       await sendMessage();
     }
 
-   async function sendMessage() {
-  const text = userInput.value.trim();
-  if (!text) return;
+    async function sendMessage() {
+      const text = userInput.value.trim();
+      if (!text) return;
 
-  appendMessage('user', text);
-  userInput.value = '';
+      appendMessage('user', text);
+      userInput.value = '';
 
-  const msgId = 'msg-' + Date.now();
-  const msgDiv = document.createElement('div');
-  msgDiv.className = 'message assistant';
-  msgDiv.id = msgId;
-  msgDiv.innerHTML = `<div class="msg-header">Multi Agent Server</div><div class="stream-content">Connecting...</div>`;
-  chatContainer.appendChild(msgDiv);
-  chatContainer.scrollTop = chatContainer.scrollHeight;
-
-  const contentDiv = msgDiv.querySelector('.stream-content');
-
-  try {
-    const response = await fetch('http://127.0.0.1:8000/api/query/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: text })
-    });
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop(); // keep partial chunk
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-        const payload = JSON.parse(line.replace('data: ', '').trim());
-
-        if (payload.type === 'status') {
-          contentDiv.innerHTML = `<i>⚡ ${payload.content}</i>`;
-        } else if (payload.type === 'intent') {
-          contentDiv.innerHTML = `<i>⚡ Route: <b>${payload.route}</b> (${payload.latency_ms}ms) -> Target: ${payload.target}</i>`;
-        } else if (payload.type === 'cache_hit') {
-          contentDiv.innerHTML += `<br/><span style="color: var(--green);">⚡ [Cache Hit: 0ms]</span>`;
-        } else if (payload.type === 'done') {
-          const res = payload.result;
-          contentDiv.innerHTML = res.summary || JSON.stringify(res);
-          if (res.payload) {
-            const pbox = document.createElement('div');
-            pbox.className = 'payload-box';
-            pbox.innerHTML = `<pre>${JSON.stringify(res.payload, null, 2)}</pre>`;
-            msgDiv.appendChild(pbox);
-          }
-          // Add per-message speaker button
-          const speakText = res.summary || JSON.stringify(res);
-          const plainText = speakText.replace(/<[^>]*>/g, '').replace(/&[^;]+;/g, ' ').trim();
-          if (plainText) {
-            const speakBtn = document.createElement('button');
-            speakBtn.className = 'btn-speak-msg';
-            speakBtn.textContent = '🔊 Listen';
-            speakBtn.onclick = () => speakMessageText(speakBtn, plainText);
-            msgDiv.appendChild(speakBtn);
-          }
-        } else if (payload.type === 'error') {
-          contentDiv.innerHTML = `⚠️ Error: ${payload.message}`;
-        }
-      }
+      const msgId = 'msg-' + Date.now();
+      const msgDiv = document.createElement('div');
+      msgDiv.className = 'message assistant';
+      msgDiv.id = msgId;
+      msgDiv.innerHTML = `<div class="msg-header">Multi Agent Server</div><div class="stream-content">Connecting...</div>`;
+      chatContainer.appendChild(msgDiv);
       chatContainer.scrollTop = chatContainer.scrollHeight;
+
+      const contentDiv = msgDiv.querySelector('.stream-content');
+      let traceMeta = null;
+
+      try {
+        const response = await fetch('http://127.0.0.1:8000/api/query/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: text })
+        });
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const payload = JSON.parse(line.replace('data: ', '').trim());
+
+            if (payload.type === 'status') {
+              contentDiv.innerHTML = `<i>⚡ ${payload.content}</i>`;
+            } else if (payload.type === 'intent') {
+              traceMeta = {
+                route: payload.route,
+                latency_ms: payload.latency_ms,
+                target: payload.target
+              };
+              contentDiv.innerHTML = `<i>⚡ Route: <b>${payload.route}</b> (${payload.latency_ms}ms) → ${payload.target}</i>`;
+            } else if (payload.type === 'cache_hit') {
+              traceMeta = { route: 'CACHE_HIT', latency_ms: 0, target: 'memory' };
+              contentDiv.innerHTML += `<br/><span style="color: var(--green);">⚡ [Cache Hit: 0ms]</span>`;
+            } else if (payload.type === 'done') {
+              const res = payload.result;
+              const rawText = res.summary || JSON.stringify(res);
+              contentDiv.innerHTML = window.renderMarkdown ? window.renderMarkdown(rawText) : rawText;
+              if (window.decorateCodeBlocks) window.decorateCodeBlocks(contentDiv);
+
+              // Task 8: Collapsible MCP Trace Pill (replaces raw JSON dump)
+              if (res.payload || traceMeta) {
+                const details = document.createElement('details');
+                details.className = 'mcp-trace';
+
+                const labelParts = [
+                  traceMeta?.route || 'MCP_TRACE',
+                  traceMeta?.target ? `→ ${traceMeta.target}` : null,
+                  traceMeta?.latency_ms !== undefined ? `${traceMeta.latency_ms}ms` : null
+                ].filter(Boolean);
+
+                const summary = document.createElement('summary');
+                summary.innerHTML = `<span class="trace-chevron">▶</span> ⚡ ${labelParts.join(' · ')}`;
+
+                const pre = document.createElement('pre');
+                pre.textContent = JSON.stringify(res.payload || traceMeta, null, 2);
+
+                details.appendChild(summary);
+                details.appendChild(pre);
+                msgDiv.insertBefore(details, contentDiv);
+              }
+
+              // Per-message speaker button
+              const speakText = res.summary || JSON.stringify(res);
+              const plainText = speakText.replace(/<[^>]*>/g, '').replace(/&[^;]+;/g, ' ').trim();
+              if (plainText) {
+                const speakBtn = document.createElement('button');
+                speakBtn.className = 'btn-speak-msg';
+                speakBtn.textContent = '🔊 Listen';
+                speakBtn.onclick = () => speakMessageText(speakBtn, plainText);
+                msgDiv.appendChild(speakBtn);
+              }
+              const token =
+              res.confirmation_token ||
+              res.payload?.confirmation_token ||
+              res.payload?.token;
+
+              if (res.status === 'requires_confirmation' && res.confirmation_token) {
+                openTier3Modal({
+                  title: `Confirm: ${res.metric_or_action || res.payload?.target_action}`,
+                  description: res.payload?.warning || res.summary,
+                  token: res.confirmation_token,
+                  action: res.metric_or_action || res.payload?.target_action,
+                  ttlSeconds: 120
+                });
+              }
+            } else if (payload.type === 'error') {
+              contentDiv.innerHTML = `⚠️ Error: ${payload.message}`;
+            }
+          }
+          chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+      } catch (err) {
+        contentDiv.innerHTML = `⚠️ Failed to connect: ${err.message}`;
+      }
     }
-  } catch (err) {
-    contentDiv.innerHTML = `⚠️ Failed to connect: ${err.message}`;
-  }
-}
+    
+
+    function openTier3Modal({ title, description, token, action, ttlSeconds = 120 }) {
+      activeTier3Token = token;
+      activeTier3Action = action;
+      let remaining = ttlSeconds;
+
+      document.getElementById('tier3-title').textContent = title || 'Confirm Destructive Action';
+      document.getElementById('tier3-desc').textContent = description || 'This action requires explicit confirmation before execution.';
+      document.getElementById('tier3-token-box').textContent = `Token: ${token}`;
+
+      const timerEl = document.getElementById('tier3-timer');
+      const confirmBtn = document.getElementById('tier3-confirm-btn');
+      confirmBtn.disabled = false;
+      timerEl.textContent = `${remaining}s`;
+
+      if (tier3TimerInterval) clearInterval(tier3TimerInterval);
+      tier3TimerInterval = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearInterval(tier3TimerInterval);
+          tier3TimerInterval = null;
+          timerEl.textContent = 'EXPIRED';
+          confirmBtn.disabled = true;
+        } else {
+          timerEl.textContent = `${remaining}s`;
+        }
+      }, 1000);
+
+      document.getElementById('tier3-modal-backdrop').style.display = 'flex';
+    }
+
+    function closeTier3Modal() {
+      if (tier3TimerInterval) {
+        clearInterval(tier3TimerInterval);
+        tier3TimerInterval = null;
+      }
+      activeTier3Token = null;
+      activeTier3Action = null;
+      document.getElementById('tier3-modal-backdrop').style.display = 'none';
+    }
+
+    async function confirmTier3Action() {
+      if (!activeTier3Token || !activeTier3Action) return;
+      const tokenToSubmit = activeTier3Token;
+      const actionToSubmit = activeTier3Action;
+      closeTier3Modal();
+
+      userInput.value = `confirm ${actionToSubmit} ${tokenToSubmit}`;
+      await sendMessage();
+    }
+    async function refreshStatusBadge() {
+      const badge = document.getElementById('status-badge');
+      const modelEl = document.getElementById('status-model');
+      const ragEl = document.getElementById('status-rag');
+      if (!badge) return;
+
+      try {
+        const res = await fetch(`${API}/health`);
+        if (!res.ok) throw new Error('Offline');
+        const data = await res.json();
+
+        badge.classList.remove('offline');
+        badge.classList.add('online');
+        modelEl.textContent = `${data.compute || 'GPU'} · ${data.model || 'Qwen3.5-4BQ'}`;
+        const count = data.rag_docs ?? 0;
+        ragEl.textContent = `📄 ${count} ${count === 1 ? 'doc' : 'docs'}`;
+      } catch {
+        badge.classList.remove('online');
+        badge.classList.add('offline');
+        modelEl.textContent = 'Backend Offline';
+        ragEl.textContent = '📄 --';
+      }
+    }
+
+    refreshStatusBadge();
+    setInterval(refreshStatusBadge, 15000);
   </script>
 </body>
 </html>

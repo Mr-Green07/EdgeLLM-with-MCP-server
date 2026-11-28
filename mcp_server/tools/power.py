@@ -4,6 +4,7 @@ from typing import Literal, Optional
 from mcp_server.schemas import SystemToolResponse
 from mcp_server.security import create_confirmation_token, verify_and_consume_token
 
+
 def execute_power_session(
     action: Literal["lock_screen", "sleep", "restart", "shutdown"],
     confirmation_token: Optional[str] = None

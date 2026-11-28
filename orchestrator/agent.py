@@ -16,6 +16,7 @@ import sys
 #             os.add_dll_directory(str(dll_dir))
 #             os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
 
+from config import get_project_root
 from llama_cpp import Llama
 from fastmcp import Client
 from mcp_server.server import mcp
@@ -25,7 +26,7 @@ from orchestrator.memory import ConversationMemory
 # os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "Qwen3.5-4BQ" / "model.gguf"
+MODEL_PATH = get_project_root() / "models" / "Qwen3.5-4BQ" / "model.gguf"
 
 class SystemAgentOrchestrator:
     def __init__(self, use_gpu: bool = True):
@@ -37,7 +38,7 @@ class SystemAgentOrchestrator:
             model_path=str(MODEL_PATH),
             n_gpu_layers=-1,
             n_ctx=4096,
-            n_batch=256,
+            n_batch=4096,
             use_mmap=True,
             verbose=False
         )
@@ -160,7 +161,7 @@ class SystemAgentOrchestrator:
         if intent.target_agent == "agent2_rag":
             # If the user explicitly asks for a full diagnostic/health report:
             if "health" in user_prompt.lower() or "report" in user_prompt.lower():
-                return await asyncio.to_thread(self.rag_agent.generate_health_report) # type: ignore
+                return await self.rag_agent.generate_health_report(query=user_prompt)
                         
             # Otherwise, answer the user's specific document question:
             return await asyncio.to_thread(self.rag_agent.answer_query, user_prompt) # type: ignore
@@ -186,24 +187,24 @@ class SystemAgentOrchestrator:
                 data = tool_result.data
 
                 # Still enforce Tier 3 Confirmation Gate even on Direct Bypass!
-                if data.get("status") == "requires_confirmation":
-                    token = data.get("confirmation_token")
-                    print(f"\n⚠️  [SECURITY GATE]: {data.get('summary')}")
-                    print(f"⚠️  [WARNING]: {data.get('payload', {}).get('warning')}")
-                    confirm = input("Approve destructive action? (y/N): ").strip().lower()
-                    if confirm == "y" and token:
-                        tool_args["confirmation_token"] = token
-                        confirmed_result = await client.call_tool(tool_name, tool_args)
-                        data = confirmed_result.data
-                    else:
-                        data["status"] = "cancelled"
-                        data["summary"] = f"Action '{data.get('metric_or_action')}' aborted by user."
-                return data
+                # if data.get("status") == "requires_confirmation":
+                #     token = data.get("confirmation_token")
+                #     print(f"\n⚠️  [SECURITY GATE]: {data.get('summary')}")
+                #     print(f"⚠️  [WARNING]: {data.get('payload', {}).get('warning')}")
+                #     confirm = input("Approve destructive action? (y/N): ").strip().lower()
+                #     if confirm == "y" and token:
+                #         tool_args["confirmation_token"] = token
+                #         confirmed_result = await client.call_tool(tool_name, tool_args)
+                #         data = confirmed_result.data
+                #     else:
+                #         data["status"] = "cancelled"
+                #         data["summary"] = f"Action '{data.get('metric_or_action')}' aborted by user."
+                # return data
 
         # FAST-PATH 1: Direct handoff to Agent 2 (RAG)
         if intent.route == "DIRECT_RAG_AGENT":
             print("🚀 [RAG Fast-Path]: Bypassing Agent 1 -> Direct dispatch to Agent 2 (RAGReportAgent)...")
-            return await self.rag_agent.generate_and_save_health_report(query=user_prompt)
+            return await self.rag_agent.generate_health_report(query=user_prompt)
         # Fast-Path 2: Single tool vs Multi-step loop
         effective_max_steps = 1 if intent.route == "FAST_SINGLE_TOOL" else max_steps
         include_finish = intent.route == "MULTI_STEP_PLANNER"
@@ -241,10 +242,12 @@ class SystemAgentOrchestrator:
                         }
                 )
 
+                # pyrefly: ignore[bad-index]
                 raw_content = response["choices"][0]["message"]["content"] # pyright: ignore[reportIndexIssue]
                 print(f"\n[Step {step_idx} Model Decision]: {raw_content}")
 
                 try:
+                    assert raw_content is not None
                     decision = json.loads(raw_content) # pyright: ignore[reportArgumentType]
                     tool_name = decision.get("tool")
                     tool_args = decision.get("arguments", {})
@@ -261,7 +264,7 @@ class SystemAgentOrchestrator:
                     # Check if Agent 1 is delegating to Agent 2 (RAG Report Agent)
                     if tool_name == "generate_health_report":
                         print("\n🔄 [Multi-Agent Handoff]: Agent 1 -> Agent 2 (RAG & Health Report Agent)...")
-                        rag_result = await self.rag_agent.generate_and_save_health_report(
+                        rag_result = await self.rag_agent.generate_health_report(
                             query=tool_args.get("query", user_prompt),
                             output_filename=tool_args.get("output_filename", "health_report.md"),
                             prefetched_stats=last_result.get("payload") if last_result else None
@@ -276,22 +279,22 @@ class SystemAgentOrchestrator:
 
                     tool_result = await client.call_tool(tool_name, tool_args)
                     data = tool_result.data
-
+                   
                     # Tier 3 Guardrail: Intercept requires_confirmation responses
-                    if data.get("status") == "requires_confirmation":
-                        token = data.get("confirmation_token")
-                        print(f"\n⚠️  [SECURITY GATE]: {data.get('summary')}")
-                        print(f"⚠️  [WARNING]: {data.get('payload', {}).get('warning')}")
-                        confirm = input("Approve destructive action? (y/N): ").strip().lower()
-                        if confirm == "y" and token:
-                            tool_args["confirmation_token"] = token
-                            confirmed_result = await client.call_tool(tool_name, tool_args)
-                            data = confirmed_result.data
-                        else:
-                            data["status"] = "cancelled"
-                            data["summary"] = f"Action '{data.get('metric_or_action')}' aborted by user."
-                            return data
-
+                    # if data.get("status") == "requires_confirmation":
+                    #     token = data.get("confirmation_token")
+                    #     print(f"\n⚠️  [SECURITY GATE]: {data.get('summary')}")
+                    #     print(f"⚠️  [WARNING]: {data.get('payload', {}).get('warning')}")
+                    #     confirm = input("Approve destructive action? (y/N): ").strip().lower()
+                    #     if confirm == "y" and token:
+                    #         tool_args["confirmation_token"] = token
+                    #         confirmed_result = await client.call_tool(tool_name, tool_args)
+                    #         data = confirmed_result.data
+                    #     else:
+                    #         data["status"] = "cancelled"
+                    #         data["summary"] = f"Action '{data.get('metric_or_action')}' aborted by user."
+                    #         return data
+                
                     last_result = data
                     import copy
                     steps_taken.append({"step": step_idx, "tool": tool_name, "result": copy.deepcopy(data)})
@@ -306,6 +309,7 @@ class SystemAgentOrchestrator:
                     lower_prompt = user_prompt.lower()
                     if not any(word in lower_prompt for word in [" and ", " then ", " save ", " write ", " after "]):
                         data["steps"] = steps_taken
+                        # pyrefly: ignore[no-any-return-implicit]
                         return data
 
                 except Exception as e:
