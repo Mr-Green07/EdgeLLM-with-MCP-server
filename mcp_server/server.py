@@ -46,6 +46,7 @@ def system_telemetry(
             "Total": f"{round(mem.total / GB, 2)} GB",
             "Available": f"{mem.available / GB:.2f} GB",
             "Used": f"{mem.used / GB:.2f} GB",
+            "used_bytes": mem.used,
             "Usage": f"{mem.percent:.1f}%"
         }
 
