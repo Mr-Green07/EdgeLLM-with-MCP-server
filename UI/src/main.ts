@@ -142,3 +142,25 @@ function decorateCodeBlocks(container: HTMLElement) {
 }
 
 Object.assign(window, { renderMarkdown, decorateCodeBlocks });
+
+document.addEventListener("contextmenu", (e) => {
+  const target = e.target as HTMLElement | null;
+  const isEditable =
+    target?.tagName === "INPUT" ||
+    target?.tagName === "TEXTAREA" ||
+    target?.isContentEditable;
+  const hasSelection = (window.getSelection()?.toString().length ?? 0) > 0;
+
+  if (!isEditable && !hasSelection) {
+    e.preventDefault();
+  }
+});
+
+
+if (!import.meta.env.DEV) {
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) {
+      e.preventDefault();
+    }
+  });
+}

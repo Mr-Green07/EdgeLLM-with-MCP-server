@@ -429,3 +429,53 @@ button:hover { opacity: 0.88; }
   background: #334155;
   color: #ffffff;
 }
+
+
+/* Native Windows 11 font stack & crisp rendering */
+html, body {
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none; /* Prevents rubber-band bounce */
+}
+
+/* Lock down UI chrome so it feels like a native app */
+header,
+button,
+.titlebar,
+.status-badge,
+.preset-pill,
+.quick-actions,
+.mcp-trace summary {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Keep chat messages, code blocks, and inputs selectable */
+.message,
+.message pre,
+.message code,
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Sleek native-style dark scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
